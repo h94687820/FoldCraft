@@ -1,0 +1,68 @@
+name: Mirror Fold Craft Launcher
+
+on:
+  workflow_dispatch:
+    inputs:
+      asset:
+        description: "APK variant to mirror"
+        required: true
+        type: choice
+        options:
+          - arm64-v8a
+          - armeabi-v7a
+          - all
+        default: arm64-v8a
+
+permissions:
+  contents: write
+
+concurrency:
+  group: foldcraft-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get latest official release metadata
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://api.github.com/repos/FCL-Team/FoldCraftLauncher/releases/latest -o release.json
+          TAG=$(jq -r '.tag_name' release.json)
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          mkdir -p dist
+          if [[ "${{ inputs.asset }}" == "all" ]]; then
+            jq -r '.assets[] | select(.name | endswith(".apk")) | [.name,.browser_download_url,.digest] | @tsv' release.json > assets.tsv
+          else
+            jq -r --arg suffix "-${{ inputs.asset }}.apk" '.assets[] | select(.name | endswith($suffix)) | [.name,.browser_download_url,.digest] | @tsv' release.json > assets.tsv
+          fi
+          test -s assets.tsv || { echo "No matching APK asset found"; exit 1; }
+          cat assets.tsv
+
+      - name: Download and verify official APK assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS=$'\t' read -r name url digest; do
+            echo "Downloading $name"
+            curl --fail --location --retry 5 --retry-all-errors --connect-timeout 30 "$url" -o "dist/$name"
+            actual="sha256:$(sha256sum "dist/$name" | awk '{print $1}')"
+            if [[ -n "$digest" && "$digest" != "null" && "$actual" != "$digest" ]]; then
+              echo "SHA-256 mismatch for $name"
+              exit 1
+            fi
+            echo "$actual  $name" >> dist/SHA256SUMS.txt
+          done < assets.tsv
+
+      - name: Publish mirrored APK release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="mirror-${{ steps.release.outputs.tag }}"
+          gh release create "$TAG" dist/* \
+            --title "Fold Craft Launcher ${{ steps.release.outputs.tag }} (mirror)" \
+            --notes "Mirrored from the official FCL-Team/FoldCraftLauncher release. Original source: https://github.com/FCL-Team/FoldCraftLauncher/releases/tag/${{ steps.release.outputs.tag }}. SHA-256 checksums are included. APKs are unmodified."
