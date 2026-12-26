@@ -64,5 +64,6 @@ jobs:
           set -euo pipefail
           TAG="mirror-${{ steps.release.outputs.tag }}"
           gh release create "$TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
             --title "Fold Craft Launcher ${{ steps.release.outputs.tag }} (mirror)" \
             --notes "Mirrored from the official FCL-Team/FoldCraftLauncher release. Original source: https://github.com/FCL-Team/FoldCraftLauncher/releases/tag/${{ steps.release.outputs.tag }}. SHA-256 checksums are included. APKs are unmodified."
